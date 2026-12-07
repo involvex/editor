@@ -2,8 +2,12 @@
 //! the UI thread as an [`Event::Ipc`] with a channel for its reply. Also runs `:!` commands.
 
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(windows)]
+use std::os::windows::net::WindowsListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
@@ -18,13 +22,17 @@ pub fn start(root: &Path, out: Out) -> Option<PathBuf> {
     let dir = path.parent()?;
     std::fs::create_dir_all(dir).ok()?;
     let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    #[cfg(unix)]
     if path.exists() {
         if crate::ipc::alive(&path) {
             return None;
         }
         let _ = std::fs::remove_file(&path);
     }
+    #[cfg(unix)]
     let listener = UnixListener::bind(&path).ok()?;
+    #[cfg(windows)]
+    let listener = WindowsListener::bind(&path).ok()?;
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     std::thread::Builder::new()
         .name("editor-ipc".into())

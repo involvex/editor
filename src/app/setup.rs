@@ -508,6 +508,8 @@ impl Integration {
             let _ = std::fs::remove_file(&dest);
             #[cfg(unix)]
             let _ = std::os::unix::fs::symlink(&exe, &dest);
+            #[cfg(windows)]
+            let _ = std::os::windows::fs::symlink_file(&exe, &dest);
         }
         let rc = expand(&self.rc);
         let append = |line: String| {

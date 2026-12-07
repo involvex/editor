@@ -7,7 +7,10 @@ pub mod mcp;
 
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(windows)]
+use std::os::windows::net::WindowsStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
