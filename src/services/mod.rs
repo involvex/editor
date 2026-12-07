@@ -120,6 +120,7 @@ pub enum Event {
         titles: Vec<String>,
     },
     /// A request on the control socket, and where its reply goes.
+    #[cfg_attr(windows, allow(dead_code))]
     Ipc {
         req: crate::ipc::Request,
         reply: Sender<crate::ipc::Response>,
