@@ -1,52 +1,61 @@
 //! The control socket: a listener thread, a thread per connection, and each request handed to
 //! the UI thread as an [`Event::Ipc`] with a channel for its reply. Also runs `:!` commands.
 
-use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::io::{BufRead, BufReader};
+use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
-#[cfg(windows)]
-use std::os::windows::net::WindowsListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+#[cfg(any(unix, test))]
 use std::sync::mpsc::channel;
 
-use super::{Event, Out};
+#[cfg(unix)]
+use super::Event;
+use super::Out;
+#[cfg(unix)]
 use crate::ipc::{Request, Response};
 
 /// Binds the project's socket and serves it. `None` when another editor already serves this
 /// project, or the socket cannot be made.
 pub fn start(root: &Path, out: Out) -> Option<PathBuf> {
-    let path = crate::ipc::socket_for(root);
-    let dir = path.parent()?;
-    std::fs::create_dir_all(dir).ok()?;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-    #[cfg(unix)]
-    if path.exists() {
-        if crate::ipc::alive(&path) {
-            return None;
-        }
-        let _ = std::fs::remove_file(&path);
+    #[cfg(windows)]
+    {
+        let _ = (root, out);
+        return None;
     }
     #[cfg(unix)]
-    let listener = UnixListener::bind(&path).ok()?;
-    #[cfg(windows)]
-    let listener = WindowsListener::bind(&path).ok()?;
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    std::thread::Builder::new()
-        .name("editor-ipc".into())
-        .spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let out = out.clone();
-                let _ = std::thread::Builder::new().name("editor-ipc-conn".into()).spawn(move || serve(stream, out));
+    {
+        let path = crate::ipc::socket_for(root);
+        let dir = path.parent()?;
+        std::fs::create_dir_all(dir).ok()?;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        if path.exists() {
+            if crate::ipc::alive(&path) {
+                return None;
             }
-        })
-        .ok()?;
-    Some(path)
+            let _ = std::fs::remove_file(&path);
+        }
+        let listener = UnixListener::bind(&path).ok()?;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        std::thread::Builder::new()
+            .name("editor-ipc".into())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let out = out.clone();
+                    let _ = std::thread::Builder::new().name("editor-ipc-conn".into()).spawn(move || serve(stream, out));
+                }
+            })
+            .ok()?;
+        Some(path)
+    }
 }
 
 /// One connection: a request per line, each answered before the next is read.
+#[cfg(unix)]
 fn serve(stream: UnixStream, out: Out) {
     let Ok(mut writer) = stream.try_clone() else { return };
     let reader = BufReader::new(stream);
@@ -128,7 +137,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod socket_tests {
     use super::*;
     use std::sync::Arc;

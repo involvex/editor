@@ -6,11 +6,10 @@ pub mod client;
 pub mod mcp;
 
 use std::hash::{Hash, Hasher};
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
-#[cfg(windows)]
-use std::os::windows::net::WindowsStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -52,13 +51,21 @@ pub fn runtime_dir() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(d) if !d.is_empty() => PathBuf::from(d).join("editor"),
         _ => {
-            // SAFETY: getuid has no preconditions and cannot fail.
-            let uid = unsafe { libc_getuid() };
-            std::env::temp_dir().join(format!("editor-{uid}"))
+            #[cfg(unix)]
+            {
+                // SAFETY: getuid has no preconditions and cannot fail.
+                let uid = unsafe { libc_getuid() };
+                std::env::temp_dir().join(format!("editor-{uid}"))
+            }
+            #[cfg(windows)]
+            {
+                std::env::temp_dir().join("editor")
+            }
         }
     }
 }
 
+#[cfg(unix)]
 unsafe extern "C" {
     #[link_name = "getuid"]
     fn libc_getuid() -> u32;
@@ -73,7 +80,15 @@ pub fn socket_for(root: &Path) -> PathBuf {
 
 /// Whether an editor answers on `path`.
 pub fn alive(path: &Path) -> bool {
-    UnixStream::connect(path).is_ok()
+    #[cfg(unix)]
+    {
+        UnixStream::connect(path).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// The socket of the editor for `dir`: the nearest folder at or above it with a running editor,
@@ -101,19 +116,27 @@ pub fn running() -> Vec<PathBuf> {
 /// Sends one request and waits for its reply. `timeout` bounds the wait; `None` waits for as
 /// long as the editor takes (`open --wait` returns when the buffer closes).
 pub fn call(socket: &Path, cmd: &str, args: Value, timeout: Option<Duration>) -> std::io::Result<Response> {
-    let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(timeout)?;
-    let req = Request { id: 1, cmd: cmd.to_string(), args };
-    let mut line = serde_json::to_string(&req).map_err(std::io::Error::other)?;
-    line.push('\n');
-    stream.write_all(line.as_bytes())?;
-    let mut reader = BufReader::new(stream);
-    let mut reply = String::new();
-    reader.read_line(&mut reply)?;
-    if reply.is_empty() {
-        return Err(std::io::Error::other("the editor closed the connection"));
+    #[cfg(windows)]
+    {
+        let _ = (socket, cmd, args, timeout);
+        return Err(std::io::Error::other("control socket is not supported on Windows"));
     }
-    serde_json::from_str(&reply).map_err(std::io::Error::other)
+    #[cfg(unix)]
+    {
+        let mut stream = UnixStream::connect(socket)?;
+        stream.set_read_timeout(timeout)?;
+        let req = Request { id: 1, cmd: cmd.to_string(), args };
+        let mut line = serde_json::to_string(&req).map_err(std::io::Error::other)?;
+        line.push('\n');
+        stream.write_all(line.as_bytes())?;
+        let mut reader = BufReader::new(stream);
+        let mut reply = String::new();
+        reader.read_line(&mut reply)?;
+        if reply.is_empty() {
+            return Err(std::io::Error::other("the editor closed the connection"));
+        }
+        serde_json::from_str(&reply).map_err(std::io::Error::other)
+    }
 }
 
 #[cfg(test)]
